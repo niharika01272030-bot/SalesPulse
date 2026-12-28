@@ -2,7 +2,10 @@
 import streamlit as st
 
 from auth import verify_password
-from db import get_connection
+from db import get_connection, initialize_database
+
+# Initialize database when the app starts
+initialize_database()
 
 
 # ==========================================
