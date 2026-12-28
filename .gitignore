@@ -1,0 +1,12 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.streamlit/secrets.toml
+.env
+.DS_Store
+
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
