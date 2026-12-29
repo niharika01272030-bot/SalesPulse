@@ -1,6 +1,9 @@
 
+
 import streamlit as st
 import pandas as pd
+from io import BytesIO
+from xml.sax.saxutils import escape
 
 from db import get_connection
 from utils.style import apply_styles
@@ -47,8 +50,10 @@ st.html("""
     border-radius: 12px;
 }
 
-.stTextInput input, .stNumberInput input,
-.stDateInput input, .stSelectbox div[data-baseweb="select"] {
+.stTextInput input,
+.stNumberInput input,
+.stDateInput input,
+.stSelectbox div[data-baseweb="select"] {
     background-color: #111c2e;
     color: white;
 }
@@ -61,45 +66,38 @@ h1, h2, h3 {
 
 
 # =====================================
-# DATABASE SETUP
+# DATABASE HELPER
 # =====================================
 
-connection = get_connection()
+def read_data(query, params=None):
+    connection = get_connection()
 
-connection.execute("""
-    CREATE TABLE IF NOT EXISTS customers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        customer_name TEXT NOT NULL,
-        email TEXT,
-        phone TEXT,
-        address TEXT
-    )
-""")
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(query, params or ())
+            records = cursor.fetchall()
 
-sales_columns = [
-    row[1] for row in connection.execute(
-        "PRAGMA table_info(sales)"
-    ).fetchall()
-]
+        return pd.DataFrame(records)
 
-if "customer_id" not in sales_columns:
-    connection.execute(
-        "ALTER TABLE sales ADD COLUMN customer_id INTEGER"
-    )
+    finally:
+        connection.close()
 
-connection.commit()
 
-customers_df = pd.read_sql_query(
-    "SELECT id, customer_name FROM customers ORDER BY customer_name",
-    connection
+# =====================================
+# LOAD CUSTOMERS
+# =====================================
+
+customers_df = read_data(
+    """
+    SELECT id, customer_name
+    FROM customers
+    ORDER BY customer_name
+    """
 )
 
-connection.close()
-
-
-# Prepare customer dropdown options
-
-customer_options = {"No Customer Selected": None}
+customer_options = {
+    "No Customer Selected": None
+}
 
 for _, customer in customers_df.iterrows():
     customer_options[
@@ -112,31 +110,35 @@ for _, customer in customers_df.iterrows():
 # =====================================
 
 def load_sales():
-    connection = get_connection()
-
-    try:
-        return pd.read_sql_query(
-            "SELECT * FROM sales ORDER BY order_date DESC",
-            connection
-        )
-    finally:
-        connection.close()
+    return read_data(
+        "SELECT * FROM sales ORDER BY order_date DESC"
+    )
 
 
 def add_sale(data):
     connection = get_connection()
 
     try:
-        connection.execute("""
+        connection.execute(
+            """
             INSERT INTO sales (
                 order_id, order_date, product, category, region,
                 quantity, unit_price, discount, sales, cost, profit,
                 customer_segment, payment_method, customer_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, data)
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s
+            )
+            """,
+            data
+        )
 
         connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
 
     finally:
         connection.close()
@@ -146,16 +148,33 @@ def update_sale(sale_id, data):
     connection = get_connection()
 
     try:
-        connection.execute("""
+        connection.execute(
+            """
             UPDATE sales
-            SET order_id=?, order_date=?, product=?, category=?,
-                region=?, quantity=?, unit_price=?, discount=?,
-                sales=?, cost=?, profit=?, customer_segment=?,
-                payment_method=?, customer_id=?
-            WHERE id=?
-        """, (*data, sale_id))
+            SET order_id = %s,
+                order_date = %s,
+                product = %s,
+                category = %s,
+                region = %s,
+                quantity = %s,
+                unit_price = %s,
+                discount = %s,
+                sales = %s,
+                cost = %s,
+                profit = %s,
+                customer_segment = %s,
+                payment_method = %s,
+                customer_id = %s
+            WHERE id = %s
+            """,
+            (*data, sale_id)
+        )
 
         connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
 
     finally:
         connection.close()
@@ -166,11 +185,45 @@ def delete_sale(sale_id):
 
     try:
         connection.execute(
-            "DELETE FROM sales WHERE id=?",
+            "DELETE FROM sales WHERE id = %s",
             (sale_id,)
         )
 
         connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+
+def order_id_exists(order_id, exclude_id=None):
+    connection = get_connection()
+
+    try:
+        if exclude_id is None:
+            result = connection.execute(
+                """
+                SELECT id FROM sales
+                WHERE order_id = %s
+                LIMIT 1
+                """,
+                (order_id,)
+            ).fetchone()
+
+        else:
+            result = connection.execute(
+                """
+                SELECT id FROM sales
+                WHERE order_id = %s AND id != %s
+                LIMIT 1
+                """,
+                (order_id, exclude_id)
+            ).fetchone()
+
+        return result is not None
 
     finally:
         connection.close()
@@ -313,16 +366,7 @@ with st.expander("Open form to add a sale"):
 
                 try:
 
-                    connection = get_connection()
-
-                    duplicate = connection.execute(
-                        "SELECT id FROM sales WHERE order_id=? LIMIT 1",
-                        (order_id.strip(),)
-                    ).fetchone()
-
-                    connection.close()
-
-                    if duplicate:
+                    if order_id_exists(order_id.strip()):
 
                         st.error("This Order ID already exists.")
 
@@ -616,9 +660,7 @@ if not df.empty:
     col1, col2, col3 = st.columns(3)
 
     col1.metric("Order ID", str(order["order_id"]))
-
     col2.metric("Order Date", str(order["order_date"]))
-
     col3.metric("Product", str(order["product"]))
 
     st.divider()
@@ -628,17 +670,13 @@ if not df.empty:
     col1, col2, col3 = st.columns(3)
 
     col1.metric("Quantity", f"{order['quantity']:,.2f}")
-
     col2.metric("Unit Price", f"₹{order['unit_price']:,.2f}")
-
     col3.metric("Discount", f"₹{order['discount']:,.2f}")
 
     col1, col2, col3 = st.columns(3)
 
     col1.metric("Total Revenue", f"₹{order['sales']:,.2f}")
-
     col2.metric("Total Cost", f"₹{order['cost']:,.2f}")
-
     col3.metric("Total Profit", f"₹{order['profit']:,.2f}")
 
     st.divider()
@@ -650,15 +688,12 @@ if not df.empty:
     with col1:
 
         st.write("**Customer Name:**", customer_name)
-
         st.write("**Category:**", order["category"])
-
         st.write("**Region:**", order["region"])
 
     with col2:
 
         st.write("**Customer Segment:**", order["customer_segment"])
-
         st.write("**Payment Method:**", order["payment_method"])
 
 else:
@@ -675,9 +710,6 @@ st.divider()
 st.subheader("🧾 Sales Invoice Generator")
 
 if not df.empty:
-
-    from io import BytesIO
-    from xml.sax.saxutils import escape
 
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
@@ -726,13 +758,9 @@ if not df.empty:
     st.write("### Invoice Preview")
 
     st.write("**Invoice Number:**", f"INV-{invoice['order_id']}")
-
     st.write("**Order Date:**", str(invoice["order_date"]))
-
     st.write("**Customer:**", invoice_customer)
-
     st.write("**Product:**", invoice["product"])
-
     st.write("**Region:**", invoice["region"])
 
     st.write(
@@ -819,20 +847,20 @@ if not df.empty:
         [
             escape(str(invoice["product"])),
             f"{float(invoice['quantity']):,.2f}",
-            f"₹{float(invoice['unit_price']):,.2f}",
-            f"₹{float(invoice['quantity']) * float(invoice['unit_price']):,.2f}"
+            f"Rs. {float(invoice['unit_price']):,.2f}",
+            f"Rs. {float(invoice['quantity']) * float(invoice['unit_price']):,.2f}"
         ],
         [
             "Discount",
             "",
             "",
-            f"- ₹{float(invoice['discount']):,.2f}"
+            f"- Rs. {float(invoice['discount']):,.2f}"
         ],
         [
             "Total Amount",
             "",
             "",
-            f"₹{float(invoice['sales']):,.2f}"
+            f"Rs. {float(invoice['sales']):,.2f}"
         ]
     ]
 
@@ -865,8 +893,8 @@ if not df.empty:
         ["Region", escape(str(invoice["region"]))],
         ["Customer Segment", escape(str(invoice["customer_segment"]))],
         ["Payment Method", escape(str(invoice["payment_method"]))],
-        ["Total Cost", f"₹{float(invoice['cost']):,.2f}"],
-        ["Profit", f"₹{float(invoice['profit']):,.2f}"]
+        ["Total Cost", f"Rs. {float(invoice['cost']):,.2f}"],
+        ["Profit", f"Rs. {float(invoice['profit']):,.2f}"]
     ]
 
     additional_table = Table(
@@ -1101,52 +1129,50 @@ if not df.empty:
 
                     new_profit = new_sales - edit_cost
 
-                    connection = get_connection()
+                    try:
 
-                    duplicate = connection.execute(
-                        """
-                        SELECT id FROM sales
-                        WHERE order_id=? AND id != ?
-                        LIMIT 1
-                        """,
-                        (edit_order_id.strip(), selected_sale_id)
-                    ).fetchone()
+                        if order_id_exists(
+                            edit_order_id.strip(),
+                            selected_sale_id
+                        ):
 
-                    connection.close()
+                            st.error(
+                                "Another transaction already uses this Order ID."
+                            )
 
-                    if duplicate:
+                        else:
+
+                            update_sale(
+                                selected_sale_id,
+                                (
+                                    edit_order_id.strip(),
+                                    str(edit_date),
+                                    edit_product.strip(),
+                                    edit_category.strip(),
+                                    edit_region.strip(),
+                                    edit_quantity,
+                                    edit_unit_price,
+                                    edit_discount,
+                                    new_sales,
+                                    edit_cost,
+                                    new_profit,
+                                    edit_segment,
+                                    edit_payment,
+                                    edit_customer_id
+                                )
+                            )
+
+                            st.success(
+                                "Transaction updated successfully!"
+                            )
+
+                            st.rerun()
+
+                    except Exception as error:
 
                         st.error(
-                            "Another transaction already uses this Order ID."
+                            f"Unable to update transaction: {error}"
                         )
-
-                    else:
-
-                        update_sale(
-                            selected_sale_id,
-                            (
-                                edit_order_id.strip(),
-                                str(edit_date),
-                                edit_product.strip(),
-                                edit_category.strip(),
-                                edit_region.strip(),
-                                edit_quantity,
-                                edit_unit_price,
-                                edit_discount,
-                                new_sales,
-                                edit_cost,
-                                new_profit,
-                                edit_segment,
-                                edit_payment,
-                                edit_customer_id
-                            )
-                        )
-
-                        st.success(
-                            "Transaction updated successfully!"
-                        )
-
-                        st.rerun()
 
 
 # =====================================
@@ -1182,11 +1208,17 @@ if user_role == "admin" and not df.empty:
         disabled=not confirm_delete
     ):
 
-        delete_sale(delete_id)
+        try:
 
-        st.success("Transaction deleted successfully!")
+            delete_sale(delete_id)
 
-        st.rerun()
+            st.success("Transaction deleted successfully!")
+
+            st.rerun()
+
+        except Exception as error:
+
+            st.error(f"Unable to delete transaction: {error}")
 
 elif user_role != "admin":
 
@@ -1200,3 +1232,4 @@ else:
 
 
 st.caption("SalesPulse Analytics | Sales Management")
+

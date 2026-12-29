@@ -4,9 +4,6 @@ import streamlit as st
 from auth import verify_password
 from db import get_connection, initialize_database
 
-# Initialize database when the app starts
-initialize_database()
-
 
 # ==========================================
 # PAGE CONFIGURATION
@@ -18,6 +15,13 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed"
 )
+
+
+# ==========================================
+# INITIALIZE DATABASE
+# ==========================================
+
+initialize_database()
 
 
 # ==========================================
@@ -46,8 +50,6 @@ header, footer {
     padding-top: 2.5rem;
     padding-bottom: 2rem;
 }
-
-/* LEFT SECTION */
 
 .brand-name {
     color: #ffffff;
@@ -135,8 +137,6 @@ header, footer {
     font-size: 11px;
 }
 
-/* RIGHT LOGIN CARD */
-
 .st-key-login_card {
     background: #111c2e;
     border: 1px solid #293c57;
@@ -146,8 +146,6 @@ header, footer {
     max-width: 470px;
     margin: 25px auto 0 auto;
 }
-
-/* LOGIN TEXT */
 
 .login-heading {
     color: #ffffff;
@@ -163,8 +161,6 @@ header, footer {
     margin-top: 7px;
     margin-bottom: 24px;
 }
-
-/* INPUTS */
 
 .stTextInput label {
     color: #e9f0fa !important;
@@ -189,8 +185,6 @@ header, footer {
     box-shadow: 0 0 0 2px rgba(67,142,255,0.18) !important;
 }
 
-/* SIGN IN BUTTON */
-
 .stFormSubmitButton button {
     width: 100%;
     height: 46px;
@@ -207,8 +201,6 @@ header, footer {
     background: linear-gradient(90deg, #398aff, #62a8ff);
     box-shadow: 0 5px 20px rgba(57,132,255,0.3);
 }
-
-/* SOCIAL BUTTONS */
 
 .st-key-google_button button,
 .st-key-github_button button {
@@ -228,8 +220,6 @@ header, footer {
     border-color: #5c8bc6;
 }
 
-/* FORGOT PASSWORD */
-
 .st-key-forgot_button button {
     background: transparent;
     border: none;
@@ -241,8 +231,6 @@ header, footer {
 .st-key-forgot_button button:hover {
     color: #a1caff !important;
 }
-
-/* DIVIDER AND FOOTER */
 
 .divider {
     display: flex;
@@ -312,11 +300,12 @@ def login_user(email, password):
     connection = get_connection()
 
     try:
+
         user = connection.execute(
             """
             SELECT id, name, email, password_hash, role
             FROM users
-            WHERE email = ? AND is_active = 1
+            WHERE email = %s AND is_active = TRUE
             """,
             (email.strip().lower(),)
         ).fetchone()
@@ -429,6 +418,7 @@ else:
             google, github = st.columns(2, gap="small")
 
             with google:
+
                 if st.button(
                     "🌐 Google",
                     key="google_button",
@@ -440,6 +430,7 @@ else:
                     )
 
             with github:
+
                 if st.button(
                     "● GitHub",
                     key="github_button",
@@ -479,14 +470,17 @@ else:
                 if submit:
 
                     if not email.strip() or not password:
+
                         st.error(
                             "Please enter your email and password."
                         )
 
                     elif login_user(email, password):
+
                         st.rerun()
 
                     else:
+
                         st.error(
                             "Invalid email or password."
                         )

@@ -1,4 +1,5 @@
 
+
 from getpass import getpass
 
 from db import get_connection
@@ -6,10 +7,11 @@ from auth import hash_password
 
 
 def create_admin():
-    print("=== Create Admin Account ===")
+    print("=== Create SalesPulse Admin Account ===")
 
     name = input("Enter admin name: ").strip()
     email = input("Enter admin email: ").strip().lower()
+
     password = getpass("Create admin password: ")
     confirm_password = getpass("Confirm admin password: ")
 
@@ -29,7 +31,7 @@ def create_admin():
 
     try:
         existing_user = connection.execute(
-            "SELECT id FROM users WHERE email = ?",
+            "SELECT id FROM users WHERE email = %s",
             (email,)
         ).fetchone()
 
@@ -41,14 +43,20 @@ def create_admin():
 
         connection.execute(
             """
-            INSERT INTO users (name, email, password_hash, role)
-            VALUES (?, ?, ?, 'admin')
+            INSERT INTO users (name, email, password_hash, role, is_active)
+            VALUES (%s, %s, %s, 'admin', TRUE)
             """,
             (name, email, password_hash)
         )
 
         connection.commit()
-        print("Admin account created successfully!")
+
+        print("\nAdmin account created successfully!")
+        print("You can now log in to SalesPulse.")
+
+    except Exception as error:
+        connection.rollback()
+        print("Error creating admin account:", error)
 
     finally:
         connection.close()

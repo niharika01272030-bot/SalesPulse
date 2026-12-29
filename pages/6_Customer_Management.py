@@ -1,4 +1,5 @@
 
+
 import streamlit as st
 import pandas as pd
 
@@ -31,26 +32,6 @@ user_role = st.session_state.get("user_role", "employee")
 
 
 # =====================================
-# CREATE CUSTOMERS TABLE
-# =====================================
-
-conn = get_connection()
-
-conn.execute("""
-    CREATE TABLE IF NOT EXISTS customers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        customer_name TEXT NOT NULL,
-        email TEXT,
-        phone TEXT,
-        address TEXT
-    )
-""")
-
-conn.commit()
-conn.close()
-
-
-# =====================================
 # PAGE TITLE
 # =====================================
 
@@ -67,54 +48,70 @@ st.divider()
 def load_customers():
     conn = get_connection()
 
-    df = pd.read_sql_query(
-        "SELECT * FROM customers ORDER BY id DESC",
-        conn
-    )
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT * FROM customers ORDER BY id DESC"
+            )
+            records = cursor.fetchall()
 
-    conn.close()
-    return df
+        return pd.DataFrame(records)
+
+    finally:
+        conn.close()
 
 
 def add_customer(name, email, phone, address):
     conn = get_connection()
 
-    conn.execute("""
-        INSERT INTO customers
-        (customer_name, email, phone, address)
-        VALUES (?, ?, ?, ?)
-    """, (name, email, phone, address))
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO customers
+                (customer_name, email, phone, address)
+                VALUES (%s, %s, %s, %s)
+            """, (name, email, phone, address))
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+
+    finally:
+        conn.close()
 
 
 def update_customer(customer_id, name, email, phone, address):
     conn = get_connection()
 
-    conn.execute("""
-        UPDATE customers
-        SET customer_name = ?,
-            email = ?,
-            phone = ?,
-            address = ?
-        WHERE id = ?
-    """, (name, email, phone, address, customer_id))
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                UPDATE customers
+                SET customer_name = %s,
+                    email = %s,
+                    phone = %s,
+                    address = %s
+                WHERE id = %s
+            """, (name, email, phone, address, customer_id))
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+
+    finally:
+        conn.close()
 
 
 def delete_customer(customer_id):
     conn = get_connection()
 
-    conn.execute(
-        "DELETE FROM customers WHERE id = ?",
-        (customer_id,)
-    )
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM customers WHERE id = %s",
+                (customer_id,)
+            )
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+
+    finally:
+        conn.close()
 
 
 # =====================================
@@ -129,11 +126,12 @@ with col1:
     st.metric("Total Customers", len(customers))
 
 with col2:
-    st.metric(
-        "Customers With Email",
-        customers["email"].fillna("").str.strip().ne("").sum()
+    email_count = (
+        customers["email"].fillna("").astype(str).str.strip().ne("").sum()
         if not customers.empty else 0
     )
+
+    st.metric("Customers With Email", email_count)
 
 st.divider()
 
@@ -186,13 +184,14 @@ search = st.text_input(
 
 customers = load_customers()
 
-if search.strip():
+if not customers.empty and search.strip():
+
     customers = customers[
-        customers["customer_name"].str.contains(
+        customers["customer_name"].fillna("").astype(str).str.contains(
             search, case=False, na=False
         )
         |
-        customers["email"].str.contains(
+        customers["email"].fillna("").astype(str).str.contains(
             search, case=False, na=False
         )
     ]
@@ -323,3 +322,4 @@ if user_role == "admin":
 
 else:
     st.info("Only administrators can delete customers.")
+
